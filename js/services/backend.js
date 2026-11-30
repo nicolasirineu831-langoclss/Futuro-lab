@@ -44,7 +44,12 @@ async function fetchProfile(userId) {
 async function refreshFromClient() {
   const { data } = await client.auth.getSession();
   session.user = data.session?.user ?? null;
-  session.profile = session.user ? await fetchProfile(session.user.id) : null;
+  try {
+    session.profile = session.user ? await fetchProfile(session.user.id) : null;
+  } catch (error) {
+    session.profile = null;
+    console.warn('FuturoLab: não foi possível ler o perfil.', error);
+  }
   emit();
 }
 
@@ -66,11 +71,13 @@ async function connect() {
   client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
   });
-  client.auth.onAuthStateChange(async (event) => {
+  // Não use await nem chame o Supabase direto aqui dentro: isso trava o SDK (deadlock conhecido).
+  // Por isso a atualização é adiada com setTimeout.
+  client.auth.onAuthStateChange((event) => {
     if (event === 'PASSWORD_RECOVERY') {
       location.hash = '#/redefinir-senha';
     }
-    await refreshFromClient();
+    setTimeout(() => refreshFromClient().catch((e) => console.warn('FuturoLab: falha ao atualizar a sessão.', e)), 0);
   });
   await refreshFromClient();
 }
@@ -81,11 +88,15 @@ export async function initBackend() {
     return;
   }
   try {
-    await connect();
+    // Limite de 8 s: a tela nunca deve ficar em branco esperando a conta.
+    await Promise.race([
+      connect(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000)),
+    ]);
   } catch (error) {
-    client = null;
     session.error = 'Não foi possível conectar ao serviço de conta. O site segue em modo local.';
     console.warn('FuturoLab: falha ao iniciar a conta.', error);
+    if (!client?.auth) client = null;
   }
   session.ready = true;
   emit();
@@ -174,4 +185,4 @@ export async function setNewPassword(password) {
 // Recarrega usuário e perfil da sessão atual (ex.: depois de alterar o nome).
 export async function reloadSession() {
   if (client) await refreshFromClient();
-}
+  }
