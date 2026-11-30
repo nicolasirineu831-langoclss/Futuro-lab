@@ -15,6 +15,28 @@
 <body>
   <a class="skip-link" href="#main">Pular para o conteúdo</a>
   <div id="app"></div>
+  <script>
+    // Rede de segurança: se algo quebrar ao abrir, mostra o motivo e um botão para limpar a sessão salva.
+    (function () {
+      function show(msg) {
+        var app = document.getElementById('app');
+        if (!app || app.children.length) return;
+        app.innerHTML = '<div style="padding:24px;color:#e8eefc;font-family:sans-serif;max-width:520px">' +
+          '<h2>Não foi possível abrir o FuturoLab</h2>' +
+          '<p style="opacity:.8">' + String(msg).replace(/[<>&]/g, '') + '</p>' +
+          '<button id="fl-reset" style="padding:12px 16px;border-radius:10px;border:0;background:#3b8cff;color:#fff;font-size:16px">Limpar sessão e recarregar</button></div>';
+        document.getElementById('fl-reset').onclick = function () {
+          try {
+            Object.keys(localStorage).forEach(function (k) { if (k.indexOf('sb-') === 0) localStorage.removeItem(k); });
+          } catch (e) {}
+          location.reload();
+        };
+      }
+      window.addEventListener('error', function (e) { setTimeout(function () { show(e.message || 'Erro ao carregar.'); }, 300); });
+      window.addEventListener('unhandledrejection', function (e) { setTimeout(function () { show((e.reason && e.reason.message) || 'Erro ao carregar.'); }, 300); });
+      setTimeout(function () { show('A página demorou demais para abrir.'); }, 6000);
+    })();
+  </script>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>
