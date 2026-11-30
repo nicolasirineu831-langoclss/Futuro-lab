@@ -2,7 +2,11 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 
 // Versão fixa do SDK. Atualize deliberadamente, testando antes.
-const SDK_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+const SDK_URLS = [
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm',
+  'https://esm.sh/@supabase/supabase-js@2.45.4',
+  'https://cdn.skypack.dev/@supabase/supabase-js@2.45.4',
+];
 
 export const backendEnabled = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
@@ -44,23 +48,40 @@ async function refreshFromClient() {
   emit();
 }
 
+async function loadSdk() {
+  let last = null;
+  for (const url of SDK_URLS) {
+    try {
+      return await import(/* @vite-ignore */ url);
+    } catch (error) {
+      last = error;
+      console.warn('FuturoLab: SDK não carregou de', url, error);
+    }
+  }
+  throw last;
+}
+
+async function connect() {
+  const { createClient } = await loadSdk();
+  client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
+  });
+  client.auth.onAuthStateChange(async (event) => {
+    if (event === 'PASSWORD_RECOVERY') {
+      location.hash = '#/redefinir-senha';
+    }
+    await refreshFromClient();
+  });
+  await refreshFromClient();
+}
+
 export async function initBackend() {
   if (!backendEnabled) {
     session.ready = true;
     return;
   }
   try {
-    const { createClient } = await import(SDK_URL);
-    client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
-    });
-    client.auth.onAuthStateChange(async (event) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        location.hash = '#/redefinir-senha';
-      }
-      await refreshFromClient();
-    });
-    await refreshFromClient();
+    await connect();
   } catch (error) {
     client = null;
     session.error = 'Não foi possível conectar ao serviço de conta. O site segue em modo local.';
@@ -70,8 +91,18 @@ export async function initBackend() {
   emit();
 }
 
-function requireClient() {
-  if (!client) throw new Error('Serviço de conta indisponível.');
+// Se o SDK não carregou no início (internet instável, CDN), tenta de novo na hora da ação.
+async function requireClient() {
+  if (!client) {
+    try {
+      await connect();
+      session.error = null;
+    } catch (error) {
+      client = null;
+      console.warn('FuturoLab: falha ao reconectar.', error);
+      throw new Error('SDK_LOAD_FAILED');
+    }
+  }
   return client;
 }
 
@@ -84,6 +115,11 @@ export function friendlyError(error) {
   if (error?.code === 'P0001') return error.message; // mensagem lançada pelo próprio banco, já em português
   if (error?.code === '42501') return 'Você não tem permissão para realizar esta ação.';
   const m = String(error?.message ?? '').toLowerCase();
+  if (m.includes('invalid api key') || m.includes('apikey') || m.includes('jwt')) {
+    return 'Configuração do site inválida (chave do Supabase). Avise o administrador.';
+  }
+  if (m.includes('database error saving new user')) return 'Erro ao criar o perfil no banco. Avise o administrador (SQL dos passos 1 a 5).';
+  if (m.includes('signups not allowed') || m.includes('signup is disabled')) return 'Novos cadastros estão desativados neste site.';
   if (m.includes('invalid login')) return 'E-mail ou senha incorretos.';
   if (m.includes('already registered') || m.includes('already been registered')) return 'Já existe uma conta com este e-mail.';
   if (m.includes('email not confirmed')) return 'Confirme seu e-mail antes de entrar. Verifique sua caixa de entrada.';
@@ -91,14 +127,17 @@ export function friendlyError(error) {
   if (m.includes('rate limit') || m.includes('too many') || m.includes('security purposes')) {
     return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.';
   }
-  if (m.includes('failed to fetch') || m.includes('network') || m.includes('serviço de conta')) {
-    return 'Sem conexão com o serviço. Verifique sua internet e tente novamente.';
+  if (m.includes('sdk_load_failed') || m.includes('serviço de conta')) {
+    return 'Não foi possível carregar o componente de conta (o navegador não conseguiu baixar o SDK). Recarregue a página; se persistir, troque de rede ou navegador.';
+  }
+  if (m.includes('failed to fetch') || m.includes('network') || m.includes('load failed')) {
+    return 'O site não conseguiu falar com o Supabase. Verifique se o projeto não está pausado e se a SUPABASE_URL está correta.';
   }
   return 'Não foi possível concluir a ação. Tente novamente.';
 }
 
 export async function signUp({ email, password, name }) {
-  const { data, error } = await requireClient().auth.signUp({
+  const { data, error } = await (await requireClient()).auth.signUp({
     email,
     password,
     options: { data: { full_name: name }, emailRedirectTo: appUrl('#/entrar') },
@@ -108,27 +147,27 @@ export async function signUp({ email, password, name }) {
 }
 
 export async function signIn(email, password) {
-  const { error } = await requireClient().auth.signInWithPassword({ email, password });
+  const { error } = await (await requireClient()).auth.signInWithPassword({ email, password });
   if (error) throw error;
   await refreshFromClient();
 }
 
 export async function signOut() {
-  const { error } = await requireClient().auth.signOut();
+  const { error } = await (await requireClient()).auth.signOut();
   if (error) throw error;
   await refreshFromClient();
 }
 
 // Resposta idêntica para e-mails existentes e inexistentes, para não revelar quais contas existem.
 export async function requestPasswordReset(email) {
-  const { error } = await requireClient().auth.resetPasswordForEmail(email, {
+  const { error } = await (await requireClient()).auth.resetPasswordForEmail(email, {
     redirectTo: appUrl('#/redefinir-senha'),
   });
   if (error && !String(error.message).toLowerCase().includes('rate limit')) throw error;
 }
 
 export async function setNewPassword(password) {
-  const { error } = await requireClient().auth.updateUser({ password });
+  const { error } = await (await requireClient()).auth.updateUser({ password });
   if (error) throw error;
 }
 
