@@ -11,7 +11,7 @@ cpSync(join(here, '..', 'js'), join(tmp, 'js'), { recursive: true });
 // Aponta o SDK para o cliente falso e ativa a configuração no código de teste.
 const fakeUrl = pathToFileURL(join(here, 'fixtures', 'fake-supabase.js')).href;
 const backendPath = join(tmp, 'js', 'services', 'backend.js');
-writeFileSync(backendPath, readFileSync(backendPath, 'utf8').replace(/const SDK_URL = '[^']+';/, `const SDK_URL = '${fakeUrl}';`));
+writeFileSync(backendPath, readFileSync(backendPath, 'utf8').replace(/const SDK_URLS = \[[^\]]*\];/, `const SDK_URLS = ['${fakeUrl}'];`));
 const configPath = join(tmp, 'js', 'config.js');
 writeFileSync(configPath, readFileSync(configPath, 'utf8')
   .replace('export const SUPABASE_URL = null;', "export const SUPABASE_URL = 'https://fake.supabase.co';")
