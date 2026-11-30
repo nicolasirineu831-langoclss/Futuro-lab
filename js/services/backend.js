@@ -164,9 +164,29 @@ export async function signIn(email, password) {
 }
 
 export async function signOut() {
-  const { error } = await (await requireClient()).auth.signOut();
-  if (error) throw error;
-  await refreshFromClient();
+  const db = await requireClient();
+  // Primeiro tenta encerrar no servidor e neste aparelho. Se o servidor recusar
+  // (sessão antiga, rede), encerra só neste aparelho, que é o que importa para trocar de conta.
+  try {
+    const { error } = await db.auth.signOut();
+    if (error) throw error;
+  } catch (error) {
+    console.warn('FuturoLab: saída global falhou, limpando a sessão local.', error);
+    try {
+      await db.auth.signOut({ scope: 'local' });
+    } catch (localError) {
+      console.warn('FuturoLab: saída local também falhou.', localError);
+    }
+  }
+  // Garantia final: remove qualquer sessão salva do Supabase neste navegador.
+  try {
+    Object.keys(localStorage).filter((k) => k.startsWith('sb-')).forEach((k) => localStorage.removeItem(k));
+  } catch {
+    /* armazenamento bloqueado: nada a fazer */
+  }
+  session.user = null;
+  session.profile = null;
+  emit();
 }
 
 // Resposta idêntica para e-mails existentes e inexistentes, para não revelar quais contas existem.
@@ -185,4 +205,4 @@ export async function setNewPassword(password) {
 // Recarrega usuário e perfil da sessão atual (ex.: depois de alterar o nome).
 export async function reloadSession() {
   if (client) await refreshFromClient();
-  }
+                                                             }
