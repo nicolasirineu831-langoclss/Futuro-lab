@@ -25,8 +25,9 @@ import { renderLogin, renderSignup, renderForgot, renderReset } from './pages/au
 import { renderOnlineCatalog, renderOnlineCourse } from './pages/online.js';
 import { renderTeacherHome, renderTeacherCourse } from './pages/teacher.js';
 
-// 1) Sessão da conta (se configurada) antes de qualquer tela.
-await initBackend();
+// 1) A tela é desenhada primeiro. A conta (Supabase) conecta em segundo plano,
+//    para o site nunca ficar em branco esperando a rede ou uma sessão antiga.
+const backendReady = initBackend().catch((error) => console.warn('FuturoLab: conta indisponível.', error));
 
 // 2) Exemplos locais iniciais (removíveis no Perfil).
 seedDemoData();
@@ -70,6 +71,8 @@ route('/professor/cursos/:id', renderTeacherCourse);
 
 // Quando a sessão muda (entrar, sair, recuperar senha), atualiza o topo e a tela atual.
 onSessionChange(() => shell.refresh(location.hash.replace(/^#/, '') || '/'));
+
+backendReady.then(() => shell.refresh(location.hash.replace(/^#/, '') || '/'));
 
 startRouter({
   outlet: shell.main,
