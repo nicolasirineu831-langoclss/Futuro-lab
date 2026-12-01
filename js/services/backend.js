@@ -124,6 +124,7 @@ function appUrl(hash) {
 // Mensagens em português para os erros mais comuns do serviço.
 export function friendlyError(error) {
   if (error?.code === 'P0001') return error.message; // mensagem lançada pelo próprio banco, já em português
+  if (error?.code === 'PGRST202') return 'Falta rodar o passo 6 do SQL no Supabase (código de professor).';
   if (error?.code === '42501') return 'Você não tem permissão para realizar esta ação.';
   const m = String(error?.message ?? '').toLowerCase();
   if (m.includes('invalid api key') || m.includes('apikey') || m.includes('jwt')) {
@@ -147,11 +148,21 @@ export function friendlyError(error) {
   return 'Não foi possível concluir a ação. Tente novamente.';
 }
 
-export async function signUp({ email, password, name }) {
+export async function checkTeacherCode(code) {
+  const { data, error } = await (await requireClient()).rpc('check_teacher_code', { code: String(code ?? '') });
+  if (error) throw error;
+  return data === true;
+}
+
+export async function signUp({ email, password, name, role = 'student', teacherCode = '' }) {
+  const teacher = role === 'teacher';
   const { data, error } = await (await requireClient()).auth.signUp({
     email,
     password,
-    options: { data: { full_name: name }, emailRedirectTo: appUrl('#/entrar') },
+    options: {
+      data: { full_name: name, role: teacher ? 'teacher' : 'student', ...(teacher ? { teacher_code: teacherCode } : {}) },
+      emailRedirectTo: appUrl('#/entrar'),
+    },
   });
   if (error) throw error;
   return { needsConfirmation: !data.session };
@@ -205,4 +216,4 @@ export async function setNewPassword(password) {
 // Recarrega usuário e perfil da sessão atual (ex.: depois de alterar o nome).
 export async function reloadSession() {
   if (client) await refreshFromClient();
-                                                             }
+        }
