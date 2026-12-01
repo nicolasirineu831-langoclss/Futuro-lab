@@ -1,5 +1,5 @@
 import { el, card, pageHead, field, textInput, notice, emptyState, toast, sectionTitle, tag } from '../ui.js';
-import { getSession, backendEnabled, signIn, signUp, signOut, requestPasswordReset, setNewPassword, friendlyError, reloadSession } from '../services/backend.js';
+import { getSession, backendEnabled, signIn, signUp, checkTeacherCode, signOut, requestPasswordReset, setNewPassword, friendlyError, reloadSession } from '../services/backend.js';
 import { updateMyName } from '../services/online.js';
 import { validateEmail, validatePassword, validateName } from '../services/validate.js';
 
@@ -37,63 +37,59 @@ function errorLine() {
   return el('p', { class: 'field-error', role: 'alert', 'aria-live': 'assertive' });
 }
 
-export function renderLogin(outlet, ctx) {
-  ctx.setTitle('Entrar');
+function renderAccess(outlet, ctx, initialMode) {
+  ctx.setTitle(initialMode === 'signup' ? 'Criar conta' : 'Entrar');
   if (!backendEnabled) return outlet.append(backendOff(ctx));
   if (getSession().user) return ctx.navigate('/');
 
-  const email = textInput({ id: 'login-email', type: 'email', autocomplete: 'email', inputmode: 'email' });
-  const password = textInput({ id: 'login-password', type: 'password', autocomplete: 'current-password' });
+  let mode = initialMode; // 'login' | 'signup'
+  let role = 'student'; // 'student' | 'teacher'
+
+  const name = textInput({ id: 'access-name', autocomplete: 'name', maxlength: '40' });
+  const email = textInput({ id: 'access-email', type: 'email', autocomplete: 'email', inputmode: 'email' });
+  const password = textInput({ id: 'access-password', type: 'password' });
+  const confirm = textInput({ id: 'access-confirm', type: 'password', autocomplete: 'new-password' });
+  const code = textInput({ id: 'access-code', type: 'password', autocomplete: 'off' });
+  const nameField = field('Nome completo', name, 'Como você quer aparecer na plataforma.');
+  const confirmField = field('Confirmar senha', confirm);
+  const codeField = field('Código de professor(a)', code, 'Peça o código à administração.');
+  const passField = field('Senha', password);
+  const hint = el('p', { class: 'muted' });
   const error = errorLine();
   const button = el('button', { class: 'btn btn-primary', type: 'submit' }, 'Entrar');
 
-  const form = el(
-    'form',
-    {
-      class: 'stack-form',
-      novalidate: true,
-      onsubmit: async (event) => {
-        event.preventDefault();
-        error.textContent = '';
-        const emailProblem = validateEmail(email.value);
-        if (emailProblem) return setError(email, error, emailProblem);
-        if (!password.value) return setError(password, error, 'Informe sua senha.');
-        await busy(button, async () => {
-          try {
-            await signIn(email.value.trim(), password.value);
-            toast('Bem-vindo de volta!');
-            ctx.navigate('/');
-          } catch (err) {
-            error.textContent = friendlyError(err);
-          }
-        });
-      },
-    },
-    field('E-mail', email),
-    field('Senha', password),
-    error,
-    button,
-  );
+  const roleBtns = {
+    student: el('button', { type: 'button', onclick: () => { role = 'student'; sync(); } }, 'Sou estudante'),
+    teacher: el('button', { type: 'button', onclick: () => { role = 'teacher'; sync(); } }, 'Sou professor(a)'),
+  };
+  const modeBtns = {
+    login: el('button', { type: 'button', onclick: () => { mode = 'login'; sync(); } }, 'Entrar'),
+    signup: el('button', { type: 'button', onclick: () => { mode = 'signup'; sync(); } }, 'Criar conta'),
+  };
 
-  outlet.append(
-    pageHead('Conta', 'Entrar', 'Use o e-mail e a senha da sua conta.'),
-    card('s-6', form),
-    el('p', { class: 'muted' }, 'Ainda não tem conta? ', el('a', { href: '#/cadastro' }, 'Criar conta')),
-    el('p', { class: 'muted' }, el('a', { href: '#/esqueci-senha' }, 'Esqueci minha senha')),
-  );
-}
-
-export function renderSignup(outlet, ctx) {
-  ctx.setTitle('Criar conta');
-  if (!backendEnabled) return outlet.append(backendOff(ctx));
-
-  const name = textInput({ id: 'signup-name', autocomplete: 'name', maxlength: '40' });
-  const email = textInput({ id: 'signup-email', type: 'email', autocomplete: 'email', inputmode: 'email' });
-  const password = textInput({ id: 'signup-password', type: 'password', autocomplete: 'new-password' });
-  const confirm = textInput({ id: 'signup-confirm', type: 'password', autocomplete: 'new-password' });
-  const error = errorLine();
-  const result = el('div', { role: 'status', 'aria-live': 'polite' });
-  const button = el('button', { class: 'btn btn-primary', type: 'submit' }, 'Criar conta');
+  function sync() {
+    const mark = (btns, current) => {
+      for (const [key, btn] of Object.entries(btns)) {
+        const on = key === current;
+        btn.className = `btn ${on ? 'btn-primary' : 'btn-ghost'}`;
+        btn.setAttribute('aria-pressed', String(on));
+      }
+    };
+    mark(roleBtns, role);
+    mark(modeBtns, mode);
+    const signup = mode === 'signup';
+    nameField.style.display = signup ? '' : 'none';
+    confirmField.style.display = signup ? '' : 'none';
+    codeField.style.display = signup && role === 'teacher' ? '' : 'none';
+    password.setAttribute('autocomplete', signup ? 'new-password' : 'current-password');
+    button.textContent = signup ? `Criar conta de ${role === 'teacher' ? 'professor(a)' : 'estudante'}` : `Entrar como ${role === 'teacher' ? 'professor(a)' : 'estudante'}`;
+    hint.textContent = signup
+      ? role === 'teacher'
+        ? 'Para criar conta de professor(a) você precisa do código fornecido pela administração.'
+        : 'Ao se cadastrar, você entra como estudante.'
+      : 'Use o e-mail e a senha da sua conta.';
+    error.textContent = '';
+  }
 
   const form = el(
     'form',
@@ -103,17 +99,55 @@ export function renderSignup(outlet, ctx) {
       onsubmit: async (event) => {
         event.preventDefault();
         error.textContent = '';
-        const nameCheck = validateName(name.value);
-        if (!nameCheck.ok) return setError(name, error, nameCheck.message);
+        const signup = mode === 'signup';
+        let cleanName = '';
+        if (signup) {
+          const nameCheck = validateName(name.value);
+          if (!nameCheck.ok) return setError(name, error, nameCheck.message);
+          cleanName = nameCheck.value;
+        }
         const emailProblem = validateEmail(email.value);
         if (emailProblem) return setError(email, error, emailProblem);
-        const passProblem = validatePassword(password.value);
-        if (passProblem) return setError(password, error, passProblem);
-        if (password.value !== confirm.value) return setError(confirm, error, 'As senhas não coincidem.');
+        if (signup) {
+          const passProblem = validatePassword(password.value);
+          if (passProblem) return setError(password, error, passProblem);
+          if (password.value !== confirm.value) return setError(confirm, error, 'As senhas não coincidem.');
+          if (role === 'teacher' && code.value.trim().length < 6) return setError(code, error, 'Informe o código de professor(a).');
+        } else if (!password.value) {
+          return setError(password, error, 'Informe sua senha.');
+        }
 
         await busy(button, async () => {
           try {
-            const { needsConfirmation } = await signUp({ email: email.value.trim(), password: password.value, name: nameCheck.value });
+            if (!signup) {
+              await signIn(email.value.trim(), password.value);
+              await reloadSession();
+              const actual = getSession().profile?.role;
+              const teacherSide = actual === 'teacher' || actual === 'admin';
+              if (actual && role === 'teacher' && !teacherSide) {
+                await signOut();
+                error.textContent = 'Esta conta é de estudante. Toque em "Sou estudante" para entrar.';
+                return;
+              }
+              if (actual && role === 'student' && teacherSide) {
+                await signOut();
+                error.textContent = 'Esta conta é de professor(a). Toque em "Sou professor(a)" para entrar.';
+                return;
+              }
+              toast('Bem-vindo(a)!');
+              ctx.navigate('/');
+              return;
+            }
+            if (role === 'teacher' && !(await checkTeacherCode(code.value.trim()))) {
+              return setError(code, error, 'Código de professor(a) inválido.');
+            }
+            const { needsConfirmation } = await signUp({
+              email: email.value.trim(),
+              password: password.value,
+              name: cleanName,
+              role,
+              teacherCode: code.value.trim(),
+            });
             form.replaceWith(
               notice(
                 'success',
@@ -130,19 +164,30 @@ export function renderSignup(outlet, ctx) {
         });
       },
     },
-    field('Nome completo', name, 'Como você quer aparecer na plataforma.'),
+    field('Você é', el('div', { class: 'cta-row', role: 'group', 'aria-label': 'Tipo de conta' }, roleBtns.student, roleBtns.teacher)),
+    nameField,
     field('E-mail', email),
-    field('Senha', password, 'Mínimo de 8 caracteres, com letras e números.'),
-    field('Confirmar senha', confirm),
+    passField,
+    confirmField,
+    codeField,
     error,
     button,
   );
 
+  sync();
   outlet.append(
-    pageHead('Conta', 'Criar conta', 'Ao se cadastrar, você entra como estudante. Professores são cadastrados pela administração.'),
-    card('s-6', form, result),
-    el('p', { class: 'muted' }, 'Já tem conta? ', el('a', { href: '#/entrar' }, 'Entrar')),
+    pageHead('Conta', 'Acesso', 'Entre ou crie sua conta como estudante ou professor(a).'),
+    card('s-6', el('div', { class: 'cta-row', role: 'group', 'aria-label': 'Entrar ou criar conta' }, modeBtns.login, modeBtns.signup), hint, form),
+    el('p', { class: 'muted' }, el('a', { href: '#/esqueci-senha' }, 'Esqueci minha senha')),
   );
+}
+
+export function renderLogin(outlet, ctx) {
+  return renderAccess(outlet, ctx, 'login');
+}
+
+export function renderSignup(outlet, ctx) {
+  return renderAccess(outlet, ctx, 'signup');
 }
 
 export function renderForgot(outlet, ctx) {
@@ -268,11 +313,16 @@ export function renderAccountCard(parent) {
       if (!window.confirm('Encerrar a sessão neste aparelho?')) return;
       try {
         await signOut();
-        toast('Sessão encerrada.');
-        location.hash = '#/';
       } catch (err) {
-        toast(friendlyError(err), 'error');
+        console.warn('FuturoLab: saída com erro, limpando sessão local.', err);
+        try {
+          Object.keys(localStorage).filter((k) => k.startsWith('sb-')).forEach((k) => localStorage.removeItem(k));
+        } catch {
+          /* armazenamento bloqueado */
+        }
       }
+      location.hash = '#/entrar';
+      location.reload();
     },
   }, 'Sair da conta');
 
